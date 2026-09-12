@@ -27,7 +27,7 @@ def test_run_agent_can_disable_tools_and_session_persistence(monkeypatch):
             captured.update(kwargs)
             self._session_messages = []
 
-        def run_conversation(self, _prompt):
+        def run_conversation(self, _prompt, conversation_history=None):
             return {"final_response": "OK"}
 
         def shutdown_memory_provider(self, *_args):

@@ -124,16 +124,18 @@ class TestConfiguredStdoutBudget(unittest.TestCase):
         self.assertLess(len(text), 2_200)
 
     def test_remote_kernel_runner_uses_configured_bounded_head_tail(self):
-        from tools.code_kernel_remote import REMOTE_KERNEL_RUNNER_SOURCE
+        import contextlib, io, traceback
+        from tools.code_kernel import RUNNER_CELL_SOURCE
+        scope = {"contextlib": contextlib, "io": io, "traceback": traceback, "_CAPTURE_LIMIT": 2_000}
+        exec(RUNNER_CELL_SOURCE, scope)
+        payload, full = scope["run_cell"]({"code": "print('A' * 3000 + 'TAIL')", "id": "canary"}, 1)
+        self.assertTrue(payload["stdout_clipped"])
+        self.assertEqual(payload["stdout_total_chars"], len(full))
+        self.assertLessEqual(len(payload["stdout"]), 2_000)
+        self.assertTrue(payload["stdout"].endswith("TAIL\n"))
+        self.assertIn("remote output truncated", payload["stdout"])
+        self.assertNotIn("FULL output saved", payload["stdout"])
 
-        rendered = REMOTE_KERNEL_RUNNER_SOURCE.format(
-            capture_limit=2_000,
-            idle_exit=60,
-        )
-        self.assertIn("CAPTURE_LIMIT = 2000", rendered)
-        self.assertIn("remote output truncated", rendered)
-        self.assertIn('"stdout_total_chars": stdout_total_chars', rendered)
-        self.assertNotIn("FULL output saved", rendered)
 
 
 class TestInterruptedOutput(unittest.TestCase):
@@ -290,7 +292,7 @@ class TestExecuteCode(unittest.TestCase):
 
     def _run(self, code, enabled_tools=None):
         """Helper: run code with mocked handle_function_call."""
-        with patch("tools.code_execution_tool._rpc_server_loop") as mock_rpc:
+        with patch("tools.code_execution_rpc._rpc_server_loop") as mock_rpc:
             # Use real execution but mock the tool dispatcher
             pass
         # Actually run with full integration, mocking at the model_tools level
@@ -483,7 +485,7 @@ class TestStubSchemaDrift(unittest.TestCase):
         import tools.file_tools  # noqa: F401 - registers read_file, write_file, patch, search_files
         import tools.web_tools  # noqa: F401 - registers web_search, web_extract
 
-        for tool_name, (func_name, sig, doc, args_expr) in _TOOL_STUBS.items():
+        for tool_name, (sig, doc, args_expr) in _TOOL_STUBS.items():
             entry = registry._tools.get(tool_name)
             if not entry:
                 # Tool might not be registered yet (e.g., terminal uses a
@@ -517,10 +519,11 @@ class TestStubSchemaDrift(unittest.TestCase):
         compile(src, "hermes_tools.py", "exec")
 
         # Verify specific parameter signatures are in the source
-        # search_files must accept context, offset, output_mode
+        # search_files must accept its pagination, output, and ordering controls
         self.assertIn("context", src)
         self.assertIn("offset", src)
         self.assertIn("output_mode", src)
+        self.assertIn("order", src)
 
         # patch must accept mode and patch params
         self.assertIn("mode", src)
@@ -878,7 +881,7 @@ class TestRpcTokenAuthorization(unittest.TestCase):
         Sends each dict in *requests* as a newline-delimited JSON message
         and returns the list of decoded JSON responses.
         """
-        from tools.code_execution_tool import _rpc_server_loop
+        from tools.code_execution_rpc import _rpc_server_loop
 
         # socketpair gives us a connected client end and a "server" end we
         # can hand to accept() by wrapping it in a tiny listener shim.
